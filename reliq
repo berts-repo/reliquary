@@ -14,40 +14,235 @@ DATE=$(date +%Y-%m-%d)
 LABEL=""
 TARGETS=()
 LOG_FILE="${RELIQ}/.reliq.log"
+LOCKDIR="/tmp/reliq.lockdir"
 CLEAN_LOG=0
 DELETE_ORIGINALS=0
 LABEL_EXPLICIT=0
 RESTORE_ARCHIVE=""
 DEST_EXPLICIT=0
 YEET_ARCHIVE=""
+VERIFY_ARCHIVE=""
+LIST_LOG=0
+SAFE_RESTORE=1
+
+acquire_lock() {
+    local retries=10
+    while ! mkdir "$LOCKDIR" 2>/dev/null; do
+        retries=$((retries - 1))
+        [[ $retries -le 0 ]] && { echo "reliq: could not acquire lock" >&2; exit 1; }
+        sleep 0.1
+    done
+    trap 'rmdir "$LOCKDIR" 2>/dev/null' EXIT
+}
+
+release_lock() {
+    rmdir "$LOCKDIR" 2>/dev/null
+}
+
+usage() {
+    cat <<'EOF'
+Usage:
+  reliq [options] <file|dir>...
+  reliq -R|--restore <archive-name-or-label> [destination]
+  reliq --verify <archive-name-or-path>
+  reliq --list
+  reliq --clean-log
+  reliq --yeet <archive-name-or-path>
+
+Options:
+  -d, --destination <dir>  Override archive destination
+  --date <YYYY-MM-DD>      Override archive date prefix
+  --label <name>           Override archive name label
+  -m, --move               Delete originals after archive verification
+  -R, --restore <archive>  Restore an archive into destination (default: cwd)
+  --verify <archive>       Verify archive readability and show log size/count
+  --list                   Show .reliq.log as a readable table
+  --yeet <archive>         Delete archive and remove log entry
+  --clean-log              Remove stale log entries
+  --safe-restore           Enforce tar path safety checks (default on)
+  --unsafe-restore         Disable tar path safety checks
+  -h, --help               Show this help text
+EOF
+}
+
+require_value() {
+    local flag="$1"
+    if [[ $# -lt 2 || -z "${2:-}" ]]; then
+        echo "Error: $flag requires a value." >&2
+        usage >&2
+        exit 1
+    fi
+}
+
+to_abs_path() {
+    local p="$1"
+    if command -v realpath >/dev/null 2>&1; then
+        realpath "$p"
+    else
+        printf '%s/%s\n' "$(cd "$(dirname "$p")" && pwd)" "$(basename "$p")"
+    fi
+}
+
+resolve_archive_path() {
+    local p="$1"
+    if [[ "$p" != */* ]]; then
+        printf '%s\n' "${RELIQ}/${p}"
+    else
+        printf '%s\n' "$p"
+    fi
+}
+
+resolve_restore_archive() {
+    local query="$1"
+    local matches=()
+    local file
+
+    if [[ "$query" == */* ]]; then
+        printf '%s\n' "$query"
+        return 0
+    fi
+
+    if [[ "$query" == *.tar.gz && -f "${RELIQ}/${query}" ]]; then
+        printf '%s\n' "${RELIQ}/${query}"
+        return 0
+    fi
+
+    while IFS= read -r file; do
+        matches+=("$file")
+    done < <(find "$RELIQ" -maxdepth 1 -type f -name "*.tar.gz" -name "*${query}*" -print | sort)
+
+    if [[ ${#matches[@]} -eq 0 ]]; then
+        echo "Error: no archive found matching '$query' in $RELIQ" >&2
+        exit 1
+    fi
+
+    if [[ ${#matches[@]} -gt 1 ]]; then
+        echo "Error: multiple archives match '$query'. Be more specific:" >&2
+        for file in "${matches[@]}"; do
+            echo "  - $(basename "$file")" >&2
+        done
+        exit 1
+    fi
+
+    printf '%s\n' "${matches[0]}"
+}
+
+check_archive_safe() {
+    local archive="$1"
+    local entry
+    while IFS= read -r entry; do
+        if [[ "$entry" == /* || "$entry" == *".."* ]]; then
+            echo "Error: unsafe archive entry detected: $entry" >&2
+            exit 1
+        fi
+    done < <(tar -tzf "$archive")
+}
+
+parse_log_entry() {
+    local entry="$1"
+    local fields=()
+    LOG_HOSTNAME=""
+    LOG_SOURCE_PATHS=""
+    LOG_ARCHIVE_PATH=""
+    LOG_DATETIME=""
+    LOG_SIZE=""
+    LOG_SHA256=""
+    IFS=$'\t' read -r -a fields <<< "$entry"
+    if [[ ${#fields[@]} -ge 6 ]]; then
+        LOG_HOSTNAME="${fields[0]}"
+        LOG_SOURCE_PATHS="${fields[1]}"
+        LOG_ARCHIVE_PATH="${fields[2]}"
+        LOG_DATETIME="${fields[3]}"
+        LOG_SIZE="${fields[4]}"
+        LOG_SHA256="${fields[5]}"
+    else
+        LOG_SOURCE_PATHS="${fields[0]:-}"
+        LOG_ARCHIVE_PATH="${fields[1]:-}"
+        LOG_DATETIME="${fields[2]:-}"
+        LOG_SIZE="${fields[3]:-}"
+        LOG_SHA256="${fields[4]:-}"
+    fi
+}
+
+get_log_row_for_archive() {
+    local archive_path="$1"
+    local entry
+    local row=""
+    acquire_lock
+    if [[ -f "$LOG_FILE" ]]; then
+        while IFS= read -r entry; do
+            parse_log_entry "$entry"
+            if [[ "$LOG_ARCHIVE_PATH" == "$archive_path" ]]; then
+                if [[ -n "$LOG_HOSTNAME" ]]; then
+                    row=$(printf '%s\t%s\t%s\t%s\t%s\t%s' "$LOG_HOSTNAME" "$LOG_SOURCE_PATHS" "$LOG_ARCHIVE_PATH" "$LOG_DATETIME" "$LOG_SIZE" "$LOG_SHA256")
+                else
+                    row=$(printf '%s\t%s\t%s\t%s\t%s' "$LOG_SOURCE_PATHS" "$LOG_ARCHIVE_PATH" "$LOG_DATETIME" "$LOG_SIZE" "$LOG_SHA256")
+                fi
+                break
+            fi
+        done < "$LOG_FILE"
+    fi
+    release_lock
+    printf '%s\n' "$row"
+}
 
 # Parse positional targets and supported flags.
 while [[ $# -gt 0 ]]; do
     case "$1" in
+        -h|--help)
+            usage
+            exit 0
+            ;;
         -d|--destination)
+            require_value "$1" "${2:-}"
             DEST="$2"
             DEST_EXPLICIT=1
             shift 2
             ;;
+        --date)
+            require_value "$1" "${2:-}"
+            DATE="$2"
+            shift 2
+            ;;
         --label)
+            require_value "$1" "${2:-}"
             LABEL="$2"
             LABEL_EXPLICIT=1
             shift 2
             ;;
-        --restore)
+        -R|--restore)
+            require_value "$1" "${2:-}"
             RESTORE_ARCHIVE="$2"
             shift 2
+            ;;
+        --verify)
+            require_value "$1" "${2:-}"
+            VERIFY_ARCHIVE="$2"
+            shift 2
+            ;;
+        --list)
+            LIST_LOG=1
+            shift
             ;;
         --clean-log)
             CLEAN_LOG=1
             shift
             ;;
         --yeet)
+            require_value "$1" "${2:-}"
             YEET_ARCHIVE="$2"
             shift 2
             ;;
         -m|--move)
             DELETE_ORIGINALS=1
+            shift
+            ;;
+        --safe-restore)
+            SAFE_RESTORE=1
+            shift
+            ;;
+        --unsafe-restore)
+            SAFE_RESTORE=0
             shift
             ;;
         --)
@@ -66,17 +261,63 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+# List mode: show log in human-readable table.
+if [[ $LIST_LOG -eq 1 ]]; then
+    acquire_lock
+    if [[ ! -f "$LOG_FILE" ]]; then
+        release_lock
+        echo "No log file found at $LOG_FILE"
+        exit 0
+    fi
+    printf '%-20s %-19s %-36s %-8s %s\n' "host" "date" "name" "size" "original path"
+    while IFS= read -r entry; do
+        parse_log_entry "$entry"
+        [[ -z "${LOG_ARCHIVE_PATH:-}" ]] && continue
+        display_host="${LOG_HOSTNAME:-N/A}"
+        printf '%-20s %-19s %-36s %-8s %s\n' "$display_host" "${LOG_DATETIME:-N/A}" "$(basename "$LOG_ARCHIVE_PATH")" "${LOG_SIZE:-N/A}" "${LOG_SOURCE_PATHS//|/, }"
+    done < "$LOG_FILE"
+    release_lock
+    exit 0
+fi
+
+# Verify mode: check archive readability and report optional log metadata.
+if [[ -n "$VERIFY_ARCHIVE" ]]; then
+    VERIFY_ARCHIVE="$(resolve_archive_path "$VERIFY_ARCHIVE")"
+    if [[ ! -f "$VERIFY_ARCHIVE" ]]; then
+        echo "Error: archive file not found: $VERIFY_ARCHIVE" >&2
+        exit 1
+    fi
+    ENTRY_COUNT=$(tar -tzf "$VERIFY_ARCHIVE" | wc -l | tr -d ' ')
+    LOG_ROW=$(get_log_row_for_archive "$VERIFY_ARCHIVE")
+    VERIFY_LOG_SIZE="N/A"
+    VERIFY_LOG_HOST=""
+    if [[ -n "$LOG_ROW" ]]; then
+        parse_log_entry "$LOG_ROW"
+        VERIFY_LOG_SIZE="${LOG_SIZE:-N/A}"
+        VERIFY_LOG_HOST="${LOG_HOSTNAME:-}"
+    fi
+    echo "Archive OK: $VERIFY_ARCHIVE"
+    echo "File count: $ENTRY_COUNT"
+    echo "Logged size: $VERIFY_LOG_SIZE"
+    if [[ -n "$VERIFY_LOG_HOST" ]]; then
+        echo "Hostname: $VERIFY_LOG_HOST"
+    fi
+    exit 0
+fi
+
 # Cleanup mode: remove log entries whose archive path no longer exists.
 if [[ $CLEAN_LOG -eq 1 ]]; then
     REMOVED=0
+    acquire_lock
     if [[ -f "$LOG_FILE" ]]; then
         TMP_LOG=$(mktemp)
-        while IFS=$'\t' read -r SOURCE_PATH ARCHIVE_PATH REST; do
-            if [[ -n "${ARCHIVE_PATH:-}" && -e "$ARCHIVE_PATH" ]]; then
-                if [[ -n "${REST:-}" ]]; then
-                    printf '%s\t%s\t%s\n' "$SOURCE_PATH" "$ARCHIVE_PATH" "$REST" >> "$TMP_LOG"
+        while IFS= read -r entry; do
+            parse_log_entry "$entry"
+            if [[ -n "${LOG_ARCHIVE_PATH:-}" && -e "$LOG_ARCHIVE_PATH" ]]; then
+                if [[ -n "$LOG_HOSTNAME" ]]; then
+                    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$LOG_HOSTNAME" "$LOG_SOURCE_PATHS" "$LOG_ARCHIVE_PATH" "$LOG_DATETIME" "$LOG_SIZE" "$LOG_SHA256" >> "$TMP_LOG"
                 else
-                    printf '%s\t%s\n' "$SOURCE_PATH" "$ARCHIVE_PATH" >> "$TMP_LOG"
+                    printf '%s\t%s\t%s\t%s\t%s\n' "$LOG_SOURCE_PATHS" "$LOG_ARCHIVE_PATH" "$LOG_DATETIME" "$LOG_SIZE" "$LOG_SHA256" >> "$TMP_LOG"
                 fi
             else
                 ((REMOVED+=1))
@@ -84,87 +325,84 @@ if [[ $CLEAN_LOG -eq 1 ]]; then
         done < "$LOG_FILE"
         mv "$TMP_LOG" "$LOG_FILE"
     fi
+    release_lock
     echo "Removed $REMOVED entries"
     exit 0
 fi
 
 # Yeet mode: delete an archive from Reliq and remove its log entry.
 if [[ -n "$YEET_ARCHIVE" ]]; then
-    if [[ "$YEET_ARCHIVE" != */* ]]; then
-        YEET_ARCHIVE="${RELIQ}/${YEET_ARCHIVE}"
-    fi
+    YEET_ARCHIVE="$(resolve_archive_path "$YEET_ARCHIVE")"
     if [[ ! -f "$YEET_ARCHIVE" ]]; then
         echo "Error: archive file not found: $YEET_ARCHIVE" >&2
         exit 1
     fi
     rm "$YEET_ARCHIVE"
+    acquire_lock
     if [[ -f "$LOG_FILE" ]]; then
         TMP_LOG=$(mktemp)
-        while IFS=$'\t' read -r SOURCE_PATH ARCHIVE_PATH REST; do
-            if [[ "$ARCHIVE_PATH" != "$YEET_ARCHIVE" ]]; then
-                printf '%s\t%s\t%s\n' "$SOURCE_PATH" "$ARCHIVE_PATH" "$REST" >> "$TMP_LOG"
+        while IFS= read -r entry; do
+            parse_log_entry "$entry"
+            if [[ "$LOG_ARCHIVE_PATH" != "$YEET_ARCHIVE" ]]; then
+                if [[ -n "$LOG_HOSTNAME" ]]; then
+                    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$LOG_HOSTNAME" "$LOG_SOURCE_PATHS" "$LOG_ARCHIVE_PATH" "$LOG_DATETIME" "$LOG_SIZE" "$LOG_SHA256" >> "$TMP_LOG"
+                else
+                    printf '%s\t%s\t%s\t%s\t%s\n' "$LOG_SOURCE_PATHS" "$LOG_ARCHIVE_PATH" "$LOG_DATETIME" "$LOG_SIZE" "$LOG_SHA256" >> "$TMP_LOG"
+                fi
             fi
         done < "$LOG_FILE"
         mv "$TMP_LOG" "$LOG_FILE"
     fi
+    release_lock
     echo "Yeeted $(basename "$YEET_ARCHIVE")"
     exit 0
 fi
 
-# Restore mode: extract an archived entry back to its source parent (or explicit destination).
+# Restore mode: extract an archive into destination (or current directory by default).
 if [[ -n "$RESTORE_ARCHIVE" ]]; then
-    if [[ ${#TARGETS[@]} -gt 0 ]]; then
-        echo "Error: --restore cannot be combined with archive targets." >&2
+    if [[ $DEST_EXPLICIT -eq 1 && ${#TARGETS[@]} -gt 0 ]]; then
+        echo "Error: use either [destination] or -d|--destination, not both." >&2
         exit 1
     fi
 
-    # Resolve the archive path — accept full path or bare filename (always looked up in Reliq).
-    if [[ "$RESTORE_ARCHIVE" != */* ]]; then
-        RESTORE_ARCHIVE="${RELIQ}/${RESTORE_ARCHIVE}"
+    if [[ ${#TARGETS[@]} -gt 1 ]]; then
+        echo "Error: --restore accepts at most one destination argument." >&2
+        exit 1
     fi
+
+    RESTORE_ARCHIVE="$(resolve_restore_archive "$RESTORE_ARCHIVE")"
     if [[ ! -f "$RESTORE_ARCHIVE" ]]; then
         echo "Error: archive file not found: $RESTORE_ARCHIVE" >&2
         exit 1
     fi
 
-    # If --destination is given, skip log lookup entirely.
+    if [[ $SAFE_RESTORE -eq 1 ]]; then
+        check_archive_safe "$RESTORE_ARCHIVE"
+    fi
+
     if [[ $DEST_EXPLICIT -eq 1 ]]; then
-        mkdir -p "$DEST"
-        tar -xzf "$RESTORE_ARCHIVE" -C "$DEST"
-        echo "Restored $RESTORE_ARCHIVE to $DEST"
-        exit 0
-    fi
-
-    # Try log lookup for original source path.
-    MATCH_SOURCE=""
-    if [[ -f "$LOG_FILE" ]]; then
-        while IFS=$'\t' read -r SOURCE_PATH ARCHIVE_PATH REST; do
-            if [[ "$ARCHIVE_PATH" == "$RESTORE_ARCHIVE" ]]; then
-                MATCH_SOURCE="$SOURCE_PATH"
-                break
-            fi
-        done < "$LOG_FILE"
-    fi
-
-    if [[ -n "$MATCH_SOURCE" ]]; then
-        SOURCE_PARENT="$(dirname "$MATCH_SOURCE")"
-        if [[ -d "$SOURCE_PARENT" ]]; then
-            tar -xzf "$RESTORE_ARCHIVE" -C "$SOURCE_PARENT"
-            echo "Restored $RESTORE_ARCHIVE to $SOURCE_PARENT"
-            exit 0
-        fi
-        echo "Warning: original destination does not exist: $SOURCE_PARENT" >&2
+        :
+    elif [[ ${#TARGETS[@]} -eq 1 ]]; then
+        DEST="${TARGETS[0]}"
     else
-        echo "Warning: no log entry found for $(basename "$RESTORE_ARCHIVE")" >&2
+        DEST="$PWD"
     fi
 
-    echo "Re-run with -d <dir> to specify where to extract." >&2
-    exit 1
+    mkdir -p "$DEST"
+    tar -xzf "$RESTORE_ARCHIVE" -C "$DEST"
+    echo "Restored $(basename "$RESTORE_ARCHIVE") to $DEST"
+    exit 0
+fi
+
+if [[ $LABEL == *"/"* ]]; then
+    CLEAN_LABEL="${LABEL//\//_}"
+    echo "Warning: '/' is not allowed in --label; using '$CLEAN_LABEL'" >&2
+    LABEL="$CLEAN_LABEL"
 fi
 
 # Validation: require at least one file/dir target.
 if [[ ${#TARGETS[@]} -eq 0 ]]; then
-    echo "Usage: reliq [-d|--destination <dir>] [--label <name>] [--clean-log] [--restore <archive>] [--yeet <archive>] [-m] <file|dir>..." >&2
+    usage >&2
     exit 1
 fi
 
@@ -174,25 +412,23 @@ if [[ -z "$LABEL" ]]; then
     LABEL="${LABEL:-archive}"
 fi
 
-if command -v realpath >/dev/null 2>&1; then
-    SOURCE_PATH=$(realpath "${TARGETS[0]}")
-else
-    SOURCE_PATH="$(cd "$(dirname "${TARGETS[0]}")" && pwd)/$(basename "${TARGETS[0]}")"
-fi
+ABS_TARGETS=()
+for target in "${TARGETS[@]}"; do
+    ABS_TARGETS+=("$(to_abs_path "$target")")
+done
 
-if [[ $LABEL_EXPLICIT -eq 0 ]]; then
-    HASH=$(printf '%s' "$SOURCE_PATH" | shasum -a 256 | cut -c1-4)
-fi
+SOURCE_PATHS=$(IFS='|'; echo "${ABS_TARGETS[*]}")
+TIME=$(date +%H%M%S)
 
 # Ensure destination and log file exist.
 mkdir -p "$DEST" "$RELIQ"
 touch "$LOG_FILE"
 
 # Create a date-prefixed tarball and print its output path for callers.
-# Format: YYYY-MM-DD_<hash>_<label>.tar.gz — hash after date groups by source dir.
-ARCHIVE="${DEST}/${DATE}_${HASH:+${HASH}_}${LABEL}.tar.gz"
+# Format: YYYY-MM-DD_HHMMSS_<label>.tar.gz
+ARCHIVE="${DEST}/${DATE}-${TIME}_${LABEL}.tar.gz"
 tar -czf "$ARCHIVE" -- "${TARGETS[@]}"
-# Verify archive readability before deleting originals when --delete is requested.
+# Verify archive readability before deleting originals when --move is requested.
 if [[ $DELETE_ORIGINALS -eq 1 ]]; then
     if tar -tzf "$ARCHIVE" >/dev/null; then
         for target in "${TARGETS[@]}"; do
@@ -204,9 +440,12 @@ if [[ $DELETE_ORIGINALS -eq 1 ]]; then
         exit 1
     fi
 fi
-# Log format: <source_path>\t<archive_path>\t<datetime>\t<size>\t<sha256>
+
+# Log format: <hostname>\t<source_paths>\t<archive_path>\t<datetime>\t<size>\t<sha256>
 DATETIME=$(date +%Y-%m-%dT%H:%M:%S)
 SIZE=$(du -sh "$ARCHIVE" | cut -f1)
 SHA256=$(shasum -a 256 "$ARCHIVE" | cut -d' ' -f1)
-printf '%s\t%s\t%s\t%s\t%s\n' "$SOURCE_PATH" "$ARCHIVE" "$DATETIME" "$SIZE" "$SHA256" >> "$LOG_FILE"
+acquire_lock
+printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(hostname)" "$SOURCE_PATHS" "$ARCHIVE" "$DATETIME" "$SIZE" "$SHA256" >> "$LOG_FILE"
+release_lock
 echo "$ARCHIVE"
