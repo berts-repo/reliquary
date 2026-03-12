@@ -1,6 +1,6 @@
 # Reliquary
 
-A personal archiving utility. Bundle files and directories into dated `.tar.gz` archives, stored in `~/Tomb`.
+A personal archiving utility. Bundle files and directories into dated `.tar.gz` archives, stored in `~/Reliquaries`.
 
 ## Install
 
@@ -24,11 +24,11 @@ archive [options] <file|dir>...
 
 | Flag | Description |
 |------|-------------|
-| `-d, --destination <dir>` | Override archive destination (default: `~/Tomb`) |
+| `-d, --destination <dir>` | Override archive destination (default: `~/Reliquaries`) |
 | `--label <name>` | Override archive name label (skips hash suffix) |
 | `-m, --move` | Delete originals after verifying archive integrity |
 | `--restore <archive>` | Restore an archive to its original location |
-| `--yeet <archive>` | Delete an archive from Reliq and remove its log entry |
+| `--yeet <archive>` | Delete an archive from Reliquaries and remove its log entry |
 | `--clean-log` | Remove log entries whose archive no longer exists |
 
 ## Archive naming
@@ -44,7 +44,7 @@ YYYY-MM-DD_<hash>_<label>.tar.gz
 
 ## Log
 
-Every archive run appends a tab-separated line to `~/Tomb/.archive.log`:
+Every archive run appends a tab-separated line to `~/Reliquaries/.reliq.log`:
 
 ```
 <source_path>    <archive_path>    <datetime>    <size>    <sha256>

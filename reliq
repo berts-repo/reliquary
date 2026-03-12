@@ -2,12 +2,12 @@
 set -euo pipefail
 
 # Defaults/constants: destination directory, date stamp, optional label, and target list.
-if [[ -d "${HOME}/Reliq" ]]; then
-    DEST="${HOME}/Reliq"
-elif [[ -d "${HOME}/reliq" ]]; then
-    DEST="${HOME}/reliq"
+if [[ -d "${HOME}/Reliquaries" ]]; then
+    DEST="${HOME}/Reliquaries"
+elif [[ -d "${HOME}/reliquaries" ]]; then
+    DEST="${HOME}/reliquaries"
 else
-    DEST="${HOME}/Reliq"
+    DEST="${HOME}/Reliquaries"
 fi
 RELIQ="$DEST"  # original Reliq dir, unaffected by -d overrides
 DATE=$(date +%Y-%m-%d)
