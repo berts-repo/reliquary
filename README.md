@@ -1,80 +1,118 @@
 # Reliquary
 
-A personal archiving utility. Bundle files and directories into dated `.tar.gz` archives, stored in `~/Reliquaries`.
+A personal archiving utility. Bundle files and directories into dated `.tar.gz` archives.
+
+By default, Reliquary resolves its archive directory by checking in order:
+
+1. `~/Reliquaries`
+2. `~/reliquaries`
+3. create and use `~/Reliquaries` if neither exists
 
 ## Install
 
 **Symlink (recommended):**
 ```sh
-ln -s "$(pwd)/archive" /usr/local/bin/archive
+ln -s "$(pwd)/reliq" /usr/local/bin/reliq
 ```
 
 **Shell alias** — add to `~/.zshrc` or `~/.bashrc`, then reload your shell:
 ```sh
-alias archive='/path/to/reliquary/archive'
+alias reliq='/path/to/reliquary/reliq'
 ```
 
 ## Usage
 
 ```
-archive [options] <file|dir>...
+reliq [options] <file|dir>...
 ```
+
+- `--` is supported as an end-of-options separator.
+- Exactly one mode may be used per invocation: archive (default when targets are provided), `--restore`, `--verify`, `--yeet`, or `--list`.
 
 ## Options
 
 | Flag | Description |
 |------|-------------|
-| `-d, --destination <dir>` | Override archive destination (default: `~/Reliquaries`) |
-| `--label <name>` | Override archive name label (skips hash suffix) |
+| `-d, --destination <dir>` | Override archive destination (default uses fallback: `~/Reliquaries` → `~/reliquaries` → create `~/Reliquaries`) |
+| `--date <YYYY-MM-DD>` | Override date prefix in archive filename (format + ranges are checked: month `01-12`, day `01-31`; impossible calendar dates like `2026-02-31` are not rejected) |
+| `--label <name>` | Set a human-readable label appended to the archive name; `/` is replaced with `_` and a warning is printed |
 | `-m, --move` | Delete originals after verifying archive integrity |
-| `--restore <archive>` | Restore an archive to its original location |
-| `--yeet <archive>` | Delete an archive from Reliquaries and remove its log entry |
+| `-R, --restore <archive>` | Restore an archive to logged original paths (or to destination when `-d`/positional destination is used) |
+| `--verify <archive>` | Verify archive readability and print file count (+ logged size and `Hostname` field when log metadata is available) |
+| `--list` | Display `.reliq.log` in a readable table |
+| `-h, --help` | Print usage summary |
+| `--yeet <archive>` | Delete an archive and remove its log entry |
 | `--clean-log` | Remove log entries whose archive no longer exists |
+| `--safe-restore` | Enforce tar path traversal checks during restore (default on) |
+| `--unsafe-restore` | Disable tar path traversal checks during restore |
+
+Archive arguments for `--restore`, `--verify`, and `--yeet` accept:
+
+- a full path to an archive anywhere on disk
+- an exact archive filename in the resolved archive directory
+- a unique substring match of an archive name in the resolved archive directory
+
+If a substring matches multiple archives, Reliquary prints an ambiguity error.
 
 ## Archive naming
 
 Archives are named:
 
 ```
-YYYY-MM-DD_<hash>_<label>.tar.gz
+YYYY-MM-DD-HHMMSS_<label>.tar.gz
 ```
 
-- `<hash>` — 4-char SHA-256 of the source path, ensures uniqueness across directories with the same name
-- `<label>` — basename of the first target, or value of `--label` (which skips the hash)
+- `<label>` — basename of the first target, or value of `--label`
 
 ## Log
 
-Every archive run appends a tab-separated line to `~/Reliquaries/.reliq.log`:
+Every archive run appends a tab-separated line to `.reliq.log` inside the resolved archive directory (same default fallback: `~/Reliquaries` → `~/reliquaries` → create `~/Reliquaries`):
 
 ```
-<source_path>    <archive_path>    <datetime>    <size>    <sha256>
+<hostname>    <archive_path>    <datetime>    <size>    <sha256>    <source_paths_delimited_by_escaped_|>
 ```
 
-Used by `--restore` to find the original location.
+By default, `-R`/`--restore` uses the logged `source_paths` field to restore files/directories to their original paths.
+If you pass a destination using `-d` or a positional destination argument, extraction happens into that destination instead.
+
+When restoring to original paths (no destination provided), Reliquary removes each existing destination path with `rm -rf` before copying restored content into place. This is destructive if those paths were modified after archiving.
+
+## Commands
+
+```sh
+# Show help/usage
+reliq --help
+
+# Verify an archive is readable
+reliq --verify 2026-03-12-143022_myapp.tar.gz
+
+# Show log entries as a table
+reliq --list
+```
 
 ## Examples
 
 ```sh
 # Archive a directory
-archive ~/projects/myapp
+reliq ~/projects/myapp
 
 # Archive and delete the original after verification
 reliq -m ~/projects/myapp
 
 # Archive to a custom destination
-archive -d /tmp ~/projects/myapp
+reliq -d /tmp ~/projects/myapp
 
-# Archive with a custom label (no hash suffix)
-archive --label mybackup ~/projects/myapp
+# Archive with a custom label
+reliq --label mybackup ~/projects/myapp
 
 # Restore from log (extracts to original path)
-archive --restore 2026-03-12_a3f1_myapp.tar.gz
+reliq -R 2026-03-12-143022_myapp.tar.gz
 
 # Restore to a specific directory (no log needed)
-archive --restore 2026-03-12_a3f1_myapp.tar.gz -d ~/restored
+reliq --restore 2026-03-12-143022_myapp.tar.gz -d ~/restored
 
 # Delete an archive and its log entry
-reliq --yeet 2026-03-12_a3f1_myapp.tar.gz
+reliq --yeet 2026-03-12-143022_myapp.tar.gz
 
 # Clean up stale log entries
 reliq --clean-log
