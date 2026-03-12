@@ -26,7 +26,7 @@ archive [options] <file|dir>...
 |------|-------------|
 | `-d, --destination <dir>` | Override archive destination (default: `~/Tomb`) |
 | `--label <name>` | Override archive name label (skips hash suffix) |
-| `-r, --remove` | Delete originals after verifying archive integrity |
+| `-m, --move` | Delete originals after verifying archive integrity |
 | `--restore <archive>` | Restore an archive to its original location |
 | `--clean-log` | Remove log entries whose archive no longer exists |
 
@@ -58,7 +58,7 @@ Used by `--restore` to find the original location.
 archive ~/projects/myapp
 
 # Archive and delete the original after verification
-archive -r ~/projects/myapp
+reliq -m ~/projects/myapp
 
 # Archive to a custom destination
 archive -d /tmp ~/projects/myapp

@@ -1,0 +1,184 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Defaults/constants: destination directory, date stamp, optional label, and target list.
+if [[ -d "${HOME}/Reliq" ]]; then
+    DEST="${HOME}/Reliq"
+elif [[ -d "${HOME}/reliq" ]]; then
+    DEST="${HOME}/reliq"
+else
+    DEST="${HOME}/Reliq"
+fi
+RELIQ="$DEST"  # original Reliq dir, unaffected by -d overrides
+DATE=$(date +%Y-%m-%d)
+LABEL=""
+TARGETS=()
+LOG_FILE="${RELIQ}/.reliq.log"
+CLEAN_LOG=0
+DELETE_ORIGINALS=0
+LABEL_EXPLICIT=0
+RESTORE_ARCHIVE=""
+DEST_EXPLICIT=0
+
+# Parse positional targets and supported flags.
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -d|--destination)
+            DEST="$2"
+            DEST_EXPLICIT=1
+            shift 2
+            ;;
+        --label)
+            LABEL="$2"
+            LABEL_EXPLICIT=1
+            shift 2
+            ;;
+        --restore)
+            RESTORE_ARCHIVE="$2"
+            shift 2
+            ;;
+        --clean-log)
+            CLEAN_LOG=1
+            shift
+            ;;
+        -m|--move)
+            DELETE_ORIGINALS=1
+            shift
+            ;;
+        --)
+            shift
+            TARGETS+=("$@")
+            break
+            ;;
+        -*)
+            echo "Unknown option: $1" >&2
+            exit 1
+            ;;
+        *)
+            TARGETS+=("$1")
+            shift
+            ;;
+    esac
+done
+
+# Cleanup mode: remove log entries whose archive path no longer exists.
+if [[ $CLEAN_LOG -eq 1 ]]; then
+    REMOVED=0
+    if [[ -f "$LOG_FILE" ]]; then
+        TMP_LOG=$(mktemp)
+        while IFS=$'\t' read -r SOURCE_PATH ARCHIVE_PATH REST; do
+            if [[ -n "${ARCHIVE_PATH:-}" && -e "$ARCHIVE_PATH" ]]; then
+                if [[ -n "${REST:-}" ]]; then
+                    printf '%s\t%s\t%s\n' "$SOURCE_PATH" "$ARCHIVE_PATH" "$REST" >> "$TMP_LOG"
+                else
+                    printf '%s\t%s\n' "$SOURCE_PATH" "$ARCHIVE_PATH" >> "$TMP_LOG"
+                fi
+            else
+                ((REMOVED+=1))
+            fi
+        done < "$LOG_FILE"
+        mv "$TMP_LOG" "$LOG_FILE"
+    fi
+    echo "Removed $REMOVED entries"
+    exit 0
+fi
+
+# Restore mode: extract an archived entry back to its source parent (or explicit destination).
+if [[ -n "$RESTORE_ARCHIVE" ]]; then
+    if [[ ${#TARGETS[@]} -gt 0 ]]; then
+        echo "Error: --restore cannot be combined with archive targets." >&2
+        exit 1
+    fi
+
+    # Resolve the archive path — accept full path or bare filename (always looked up in Reliq).
+    if [[ "$RESTORE_ARCHIVE" != */* ]]; then
+        RESTORE_ARCHIVE="${RELIQ}/${RESTORE_ARCHIVE}"
+    fi
+    if [[ ! -f "$RESTORE_ARCHIVE" ]]; then
+        echo "Error: archive file not found: $RESTORE_ARCHIVE" >&2
+        exit 1
+    fi
+
+    # If --destination is given, skip log lookup entirely.
+    if [[ $DEST_EXPLICIT -eq 1 ]]; then
+        mkdir -p "$DEST"
+        tar -xzf "$RESTORE_ARCHIVE" -C "$DEST"
+        echo "Restored $RESTORE_ARCHIVE to $DEST"
+        exit 0
+    fi
+
+    # Try log lookup for original source path.
+    MATCH_SOURCE=""
+    if [[ -f "$LOG_FILE" ]]; then
+        while IFS=$'\t' read -r SOURCE_PATH ARCHIVE_PATH REST; do
+            if [[ "$ARCHIVE_PATH" == "$RESTORE_ARCHIVE" ]]; then
+                MATCH_SOURCE="$SOURCE_PATH"
+                break
+            fi
+        done < "$LOG_FILE"
+    fi
+
+    if [[ -n "$MATCH_SOURCE" ]]; then
+        SOURCE_PARENT="$(dirname "$MATCH_SOURCE")"
+        if [[ -d "$SOURCE_PARENT" ]]; then
+            tar -xzf "$RESTORE_ARCHIVE" -C "$SOURCE_PARENT"
+            echo "Restored $RESTORE_ARCHIVE to $SOURCE_PARENT"
+            exit 0
+        fi
+        echo "Warning: original destination does not exist: $SOURCE_PARENT" >&2
+    else
+        echo "Warning: no log entry found for $(basename "$RESTORE_ARCHIVE")" >&2
+    fi
+
+    echo "Re-run with -d <dir> to specify where to extract." >&2
+    exit 1
+fi
+
+# Validation: require at least one file/dir target.
+if [[ ${#TARGETS[@]} -eq 0 ]]; then
+    echo "Usage: reliq [-d|--destination <dir>] [--label <name>] [--clean-log] [--restore <archive>] [-m] <file|dir>..." >&2
+    exit 1
+fi
+
+# Derive a default label from the first target when none is supplied.
+if [[ -z "$LABEL" ]]; then
+    LABEL=$(basename "${TARGETS[0]}")
+    LABEL="${LABEL:-archive}"
+fi
+
+if command -v realpath >/dev/null 2>&1; then
+    SOURCE_PATH=$(realpath "${TARGETS[0]}")
+else
+    SOURCE_PATH="$(cd "$(dirname "${TARGETS[0]}")" && pwd)/$(basename "${TARGETS[0]}")"
+fi
+
+if [[ $LABEL_EXPLICIT -eq 0 ]]; then
+    HASH=$(printf '%s' "$SOURCE_PATH" | shasum -a 256 | cut -c1-4)
+fi
+
+# Ensure destination and log file exist.
+mkdir -p "$DEST" "$RELIQ"
+touch "$LOG_FILE"
+
+# Create a date-prefixed tarball and print its output path for callers.
+# Format: YYYY-MM-DD_<hash>_<label>.tar.gz — hash after date groups by source dir.
+ARCHIVE="${DEST}/${DATE}_${HASH:+${HASH}_}${LABEL}.tar.gz"
+tar -czf "$ARCHIVE" -- "${TARGETS[@]}"
+# Verify archive readability before deleting originals when --delete is requested.
+if [[ $DELETE_ORIGINALS -eq 1 ]]; then
+    if tar -tzf "$ARCHIVE" >/dev/null; then
+        for target in "${TARGETS[@]}"; do
+            rm -rf "$target"
+        done
+    else
+        echo "Error: archive verification failed: $ARCHIVE" >&2
+        rm -f "$ARCHIVE"
+        exit 1
+    fi
+fi
+# Log format: <source_path>\t<archive_path>\t<datetime>\t<size>\t<sha256>
+DATETIME=$(date +%Y-%m-%dT%H:%M:%S)
+SIZE=$(du -sh "$ARCHIVE" | cut -f1)
+SHA256=$(shasum -a 256 "$ARCHIVE" | cut -d' ' -f1)
+printf '%s\t%s\t%s\t%s\t%s\n' "$SOURCE_PATH" "$ARCHIVE" "$DATETIME" "$SIZE" "$SHA256" >> "$LOG_FILE"
+echo "$ARCHIVE"
