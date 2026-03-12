@@ -28,6 +28,7 @@ archive [options] <file|dir>...
 | `--label <name>` | Override archive name label (skips hash suffix) |
 | `-m, --move` | Delete originals after verifying archive integrity |
 | `--restore <archive>` | Restore an archive to its original location |
+| `--yeet <archive>` | Delete an archive from Reliq and remove its log entry |
 | `--clean-log` | Remove log entries whose archive no longer exists |
 
 ## Archive naming
@@ -72,6 +73,9 @@ archive --restore 2026-03-12_a3f1_myapp.tar.gz
 # Restore to a specific directory (no log needed)
 archive --restore 2026-03-12_a3f1_myapp.tar.gz -d ~/restored
 
+# Delete an archive and its log entry
+reliq --yeet 2026-03-12_a3f1_myapp.tar.gz
+
 # Clean up stale log entries
-archive --clean-log
+reliq --clean-log
 ```

@@ -19,6 +19,7 @@ DELETE_ORIGINALS=0
 LABEL_EXPLICIT=0
 RESTORE_ARCHIVE=""
 DEST_EXPLICIT=0
+YEET_ARCHIVE=""
 
 # Parse positional targets and supported flags.
 while [[ $# -gt 0 ]]; do
@@ -40,6 +41,10 @@ while [[ $# -gt 0 ]]; do
         --clean-log)
             CLEAN_LOG=1
             shift
+            ;;
+        --yeet)
+            YEET_ARCHIVE="$2"
+            shift 2
             ;;
         -m|--move)
             DELETE_ORIGINALS=1
@@ -80,6 +85,29 @@ if [[ $CLEAN_LOG -eq 1 ]]; then
         mv "$TMP_LOG" "$LOG_FILE"
     fi
     echo "Removed $REMOVED entries"
+    exit 0
+fi
+
+# Yeet mode: delete an archive from Reliq and remove its log entry.
+if [[ -n "$YEET_ARCHIVE" ]]; then
+    if [[ "$YEET_ARCHIVE" != */* ]]; then
+        YEET_ARCHIVE="${RELIQ}/${YEET_ARCHIVE}"
+    fi
+    if [[ ! -f "$YEET_ARCHIVE" ]]; then
+        echo "Error: archive file not found: $YEET_ARCHIVE" >&2
+        exit 1
+    fi
+    rm "$YEET_ARCHIVE"
+    if [[ -f "$LOG_FILE" ]]; then
+        TMP_LOG=$(mktemp)
+        while IFS=$'\t' read -r SOURCE_PATH ARCHIVE_PATH REST; do
+            if [[ "$ARCHIVE_PATH" != "$YEET_ARCHIVE" ]]; then
+                printf '%s\t%s\t%s\n' "$SOURCE_PATH" "$ARCHIVE_PATH" "$REST" >> "$TMP_LOG"
+            fi
+        done < "$LOG_FILE"
+        mv "$TMP_LOG" "$LOG_FILE"
+    fi
+    echo "Yeeted $(basename "$YEET_ARCHIVE")"
     exit 0
 fi
 
@@ -136,7 +164,7 @@ fi
 
 # Validation: require at least one file/dir target.
 if [[ ${#TARGETS[@]} -eq 0 ]]; then
-    echo "Usage: reliq [-d|--destination <dir>] [--label <name>] [--clean-log] [--restore <archive>] [-m] <file|dir>..." >&2
+    echo "Usage: reliq [-d|--destination <dir>] [--label <name>] [--clean-log] [--restore <archive>] [--yeet <archive>] [-m] <file|dir>..." >&2
     exit 1
 fi
 
