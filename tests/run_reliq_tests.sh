@@ -137,14 +137,14 @@ fail() {
 
 test_basic_archive_single_file() {
   local f="$WORK_DIR/single.txt"
-  local rel="${HOME}/Reliquaries"
+  local rel="${HOME}/Documents/Reliquaries"
   create_file "$f" "hello"
   run_reliq "$f"
   assert_success || fail "archive command failed: $LAST_RUN_STDERR" || return 1
   local archive="$LAST_RUN_STDOUT"
   assert_file_exists "$archive" || fail "archive not created: $archive" || return 1
-  assert_contains "$archive" "$rel" || fail "archive path not under ~/Reliquaries: $archive" || return 1
-  local log="$HOME/Reliquaries/.reliq.log"
+  assert_contains "$archive" "$rel" || fail "archive path not under ~/Documents/Reliquaries: $archive" || return 1
+  local log="$HOME/Documents/Reliquaries/.reliq.log"
   assert_file_exists "$log" || fail "log file missing: $log" || return 1
   assert_contains "$(cat "$log")" "$archive" || fail "log does not include archive path" || return 1
 }
@@ -259,7 +259,7 @@ test_list_after_archive() {
 }
 
 test_list_empty_log() {
-  rm -rf "$HOME/Reliquaries"
+  rm -rf "$HOME/Documents/Reliquaries"
   run_reliq --list
   assert_success || fail "--list failed on empty log: $LAST_RUN_STDERR" || return 1
   if ! assert_contains "$LAST_RUN_STDOUT" "No log file found" && ! assert_contains "$LAST_RUN_STDOUT" "host" && ! assert_contains "$LAST_RUN_STDOUT" "no archives"; then
@@ -358,7 +358,7 @@ test_restore_safe_allows_file_dotdotbak() {
 test_yeet_archive_and_log_removal() {
   local archive
   archive="$(make_archive_fixture yeet_me.txt)" || fail "fixture archive failed" || return 1
-  local log="$HOME/Reliquaries/.reliq.log"
+  local log="$HOME/Documents/Reliquaries/.reliq.log"
   run_reliq --yeet "$archive"
   assert_success || fail "--yeet failed: $LAST_RUN_STDERR" || return 1
   assert_file_not_exists "$archive" || fail "archive still exists after yeet" || return 1
@@ -368,7 +368,7 @@ test_yeet_archive_and_log_removal() {
 }
 
 test_yeet_nonexistent_archive() {
-  local missing="$HOME/Reliquaries/does-not-exist.tar.gz"
+  local missing="$HOME/Documents/Reliquaries/does-not-exist.tar.gz"
   run_reliq --yeet "$missing"
   assert_failure || fail "--yeet succeeded on nonexistent archive" || return 1
   assert_contains "$LAST_RUN_STDERR" "archive file not found" || fail "missing not-found error for yeet" || return 1

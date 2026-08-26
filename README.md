@@ -4,9 +4,10 @@ A personal archiving utility. Bundle files and directories into dated `.tar.gz` 
 
 By default, Reliquary resolves its archive directory by checking in order:
 
-1. `~/Reliquaries`
-2. `~/reliquaries`
-3. create and use `~/Reliquaries` if neither exists
+1. `~/Documents/Reliquaries`
+2. `~/Reliquaries`
+3. `~/reliquaries`
+4. create and use `~/Documents/Reliquaries` if none exist
 
 ## Install
 
@@ -33,7 +34,7 @@ reliq [options] <file|dir>...
 
 | Flag | Description |
 |------|-------------|
-| `-d, --destination <dir>` | Override archive destination (default uses fallback: `~/Reliquaries` → `~/reliquaries` → create `~/Reliquaries`) |
+| `-d, --destination <dir>` | Override archive destination (default uses fallback: `~/Documents/Reliquaries` → `~/Reliquaries` → `~/reliquaries` → create `~/Documents/Reliquaries`) |
 | `--date <YYYY-MM-DD>` | Override date prefix in archive filename (format + ranges are checked: month `01-12`, day `01-31`; impossible calendar dates like `2026-02-31` are not rejected) |
 | `--label <name>` | Set a human-readable label appended to the archive name; `/` is replaced with `_` and a warning is printed |
 | `-m, --move` | Delete originals after verifying archive integrity |
@@ -66,7 +67,7 @@ YYYY-MM-DD-HHMMSS_<label>.tar.gz
 
 ## Log
 
-Every archive run appends a tab-separated line to `.reliq.log` inside the resolved archive directory (same default fallback: `~/Reliquaries` → `~/reliquaries` → create `~/Reliquaries`):
+Every archive run appends a tab-separated line to `.reliq.log` inside the resolved archive directory (same default fallback: `~/Documents/Reliquaries` → `~/Reliquaries` → `~/reliquaries` → create `~/Documents/Reliquaries`):
 
 ```
 <hostname>    <archive_path>    <datetime>    <size>    <sha256>    <source_paths_delimited_by_escaped_|>
