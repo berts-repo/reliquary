@@ -2,7 +2,7 @@
 set -u
 
 # Test harness intentionally avoids `set -e` so one failing test doesn't abort the suite.
-RELIQ_SCRIPT="/Users/iBert/Git/reliquary/reliq"
+RELIQ_SCRIPT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)/reliq"
 TEST_ROOT="/tmp/reliq_test_$$"
 HOME_DIR="$TEST_ROOT/home"
 WORK_DIR="$TEST_ROOT/work"
@@ -137,14 +137,14 @@ fail() {
 
 test_basic_archive_single_file() {
   local f="$WORK_DIR/single.txt"
-  local rel="${HOME}/Documents/Reliquaries"
+  local rel="${HOME}/Reliquaries"
   create_file "$f" "hello"
   run_reliq "$f"
   assert_success || fail "archive command failed: $LAST_RUN_STDERR" || return 1
   local archive="$LAST_RUN_STDOUT"
   assert_file_exists "$archive" || fail "archive not created: $archive" || return 1
-  assert_contains "$archive" "$rel" || fail "archive path not under ~/Documents/Reliquaries: $archive" || return 1
-  local log="$HOME/Documents/Reliquaries/.reliq.log"
+  assert_contains "$archive" "$rel" || fail "archive path not under ~/Reliquaries: $archive" || return 1
+  local log="$HOME/Reliquaries/.reliq.log"
   assert_file_exists "$log" || fail "log file missing: $log" || return 1
   assert_contains "$(cat "$log")" "$archive" || fail "log does not include archive path" || return 1
 }
@@ -259,7 +259,7 @@ test_list_after_archive() {
 }
 
 test_list_empty_log() {
-  rm -rf "$HOME/Documents/Reliquaries"
+  rm -rf "$HOME/Reliquaries"
   run_reliq --list
   assert_success || fail "--list failed on empty log: $LAST_RUN_STDERR" || return 1
   if ! assert_contains "$LAST_RUN_STDOUT" "No log file found" && ! assert_contains "$LAST_RUN_STDOUT" "host" && ! assert_contains "$LAST_RUN_STDOUT" "no archives"; then
@@ -337,7 +337,7 @@ test_restore_safe_traversal_blocked() {
   create_file "$evil_parent/evil" "evil"
   local bad_archive="$WORK_DIR/evil.tar.gz"
   # Archive includes ../evil to simulate a path-traversal payload.
-  (cd "$make_dir" && tar -czf "$bad_archive" ../evil)
+  (cd "$make_dir" && tar -czPf "$bad_archive" ../evil)
   run_reliq --restore "$bad_archive" --safe-restore -d "$RESTORE_DEST"
   assert_failure || fail "safe restore allowed traversal archive" || return 1
   assert_contains "$LAST_RUN_STDERR" "unsafe archive entry" || fail "missing traversal error message: $LAST_RUN_STDERR" || return 1
@@ -358,7 +358,7 @@ test_restore_safe_allows_file_dotdotbak() {
 test_yeet_archive_and_log_removal() {
   local archive
   archive="$(make_archive_fixture yeet_me.txt)" || fail "fixture archive failed" || return 1
-  local log="$HOME/Documents/Reliquaries/.reliq.log"
+  local log="$HOME/Reliquaries/.reliq.log"
   run_reliq --yeet "$archive"
   assert_success || fail "--yeet failed: $LAST_RUN_STDERR" || return 1
   assert_file_not_exists "$archive" || fail "archive still exists after yeet" || return 1
@@ -368,7 +368,7 @@ test_yeet_archive_and_log_removal() {
 }
 
 test_yeet_nonexistent_archive() {
-  local missing="$HOME/Documents/Reliquaries/does-not-exist.tar.gz"
+  local missing="$HOME/Reliquaries/does-not-exist.tar.gz"
   run_reliq --yeet "$missing"
   assert_failure || fail "--yeet succeeded on nonexistent archive" || return 1
   assert_contains "$LAST_RUN_STDERR" "archive file not found" || fail "missing not-found error for yeet" || return 1

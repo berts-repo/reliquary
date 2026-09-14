@@ -3,14 +3,14 @@ set -euo pipefail
 
 # Defaults/constants: destination directory, date stamp, optional label, and target list.
 # Prefer an existing Reliquaries dir to preserve user expectations/casing across upgrades.
-if [[ -d "${HOME}/Documents/Reliquaries" ]]; then
-    DEST="${HOME}/Documents/Reliquaries"
-elif [[ -d "${HOME}/Reliquaries" ]]; then
+if [[ -d "${HOME}/Reliquaries" ]]; then
     DEST="${HOME}/Reliquaries"
+elif [[ -d "${HOME}/Documents/Reliquaries" ]]; then
+    DEST="${HOME}/Documents/Reliquaries"
 elif [[ -d "${HOME}/reliquaries" ]]; then
     DEST="${HOME}/reliquaries"
 else
-    DEST="${HOME}/Documents/Reliquaries"
+    DEST="${HOME}/Reliquaries"
 fi
 RELIQ="$DEST"  # canonical metadata location; log/lookup stay here even when archiving elsewhere
 DATE=$(date +%Y-%m-%d)
